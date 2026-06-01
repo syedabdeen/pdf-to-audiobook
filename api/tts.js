@@ -1,8 +1,21 @@
-export default async function handler(req, res) {
-  if (req.method !== 'POST') return res.status(405).end();
+export const config = { runtime: 'edge' };
 
-  const { text, voiceId } = req.body;
-  if (!text || !voiceId) return res.status(400).json({ error: 'Missing text or voiceId' });
+export default async function handler(req) {
+  if (req.method !== 'POST') {
+    return new Response('Method not allowed', { status: 405 });
+  }
+
+  let body;
+  try {
+    body = await req.json();
+  } catch {
+    return new Response(JSON.stringify({ error: 'Invalid request body' }), { status: 400 });
+  }
+
+  const { text, voiceId } = body;
+  if (!text || !voiceId) {
+    return new Response(JSON.stringify({ error: 'Missing text or voiceId' }), { status: 400 });
+  }
 
   let response;
   try {
@@ -19,25 +32,19 @@ export default async function handler(req, res) {
       }),
     });
   } catch (e) {
-    return res.status(502).json({ error: e.message });
+    return new Response(JSON.stringify({ error: e.message }), { status: 502 });
   }
 
   if (!response.ok) {
     const err = await response.json().catch(() => ({}));
-    return res.status(response.status).json(err);
+    return new Response(JSON.stringify(err), {
+      status: response.status,
+      headers: { 'Content-Type': 'application/json' },
+    });
   }
 
-  res.setHeader('Content-Type', 'audio/mpeg');
-
-  // Stream audio back to browser as it arrives — avoids buffering timeout
-  const reader = response.body.getReader();
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      res.write(Buffer.from(value));
-    }
-  } finally {
-    res.end();
-  }
+  // Pipe ElevenLabs stream directly to the browser — no buffering, no timeout risk
+  return new Response(response.body, {
+    headers: { 'Content-Type': 'audio/mpeg' },
+  });
 }
